@@ -1,0 +1,40 @@
+name: Build Killa Browser APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dezarhivează sursele
+        run: unzip -o killa-src.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Publică APK ca Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk killa-browser.apk
+          TAG="killa-v${{ github.run_number }}"
+          gh release create "$TAG" killa-browser.apk \
+            --title "Killa Browser $TAG" \
+            --notes "Descarcă killa-browser.apk direct pe telefon."
