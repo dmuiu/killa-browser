@@ -2,11 +2,9 @@
 name: Build Killa Browser APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,36 +14,44 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      - name: Download repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Prepare Android SDK
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            echo "Android SDK command line tools not found."
+            find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager
+            exit 1
+          fi
 
-      - name: Create Android project structure
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Prepare project
         run: |
           mkdir -p app/src/main/java/ro/killa/browser
           mkdir -p app/src/main/res/layout
           mkdir -p app/src/main/res/values
 
-      - name: Copy project source files
-        run: |
           if [ -f MainActivity.kt ]; then
             cp MainActivity.kt app/src/main/java/ro/killa/browser/MainActivity.kt
           fi
@@ -62,7 +68,7 @@ jobs:
             cp strings.xml app/src/main/res/values/strings.xml
           fi
 
-      - name: Configure Gradle repositories
+      - name: Configure repositories
         run: |
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -78,9 +84,7 @@ jobs:
               repositories {
                   google()
                   mavenCentral()
-                  maven {
-                      url = uri("https://maven.mozilla.org/maven2/")
-                  }
+                  maven { url = uri("https://maven.mozilla.org/maven2/") }
               }
           }
 
@@ -88,7 +92,7 @@ jobs:
           include(":app")
           EOF
 
-      - name: Configure root Gradle
+      - name: Configure Gradle
         run: |
           cat > build.gradle.kts <<'EOF'
           plugins {
@@ -97,7 +101,13 @@ jobs:
           }
           EOF
 
-      - name: Configure Android application
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+      - name: Configure app
         run: |
           cat > app/build.gradle.kts <<'EOF'
           plugins {
@@ -138,15 +148,12 @@ jobs:
           }
           EOF
 
-      - name: Configure Gradle properties
+      - name: Check source files
         run: |
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          kotlin.code.style=official
-          EOF
+          test -f app/src/main/java/ro/killa/browser/MainActivity.kt
+          test -f app/src/main/AndroidManifest.xml
 
-      - name: Build Killa Browser
+      - name: Build APK
         run: |
           gradle :app:assembleDebug --no-daemon --stacktrace
 
