@@ -13,7 +13,7 @@ jobs:
 
       - name: Creează fișierele proiectului
         run: |
-          mkdir -p app/src/main/java/ro/killa/browser app/src/main/res/values
+          mkdir -p app/src/main/java/ro/killa/browser app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
 
           printf 'android.useAndroidX=true\n' > gradle.properties
 
@@ -58,8 +58,8 @@ jobs:
                   applicationId = "ro.killa.browser"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 6
-                  versionName = "0.6.0"
+                  versionCode = 7
+                  versionName = "0.7.0"
               }
 
               buildTypes {
@@ -87,6 +87,7 @@ jobs:
 
               <application
                   android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
                   android:label="@string/app_name"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -112,16 +113,46 @@ jobs:
           </resources>
           EOF
 
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#1A73E8" />
+          </shape>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M40,30 L50,30 L50,50 L66,30 L78,30 L60,54 L80,78 L68,78 L50,58 L50,78 L40,78 Z" />
+          </vector>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+
           cat > app/src/main/java/ro/killa/browser/MainActivity.kt <<'EOF'
           package ro.killa.browser
 
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.Intent
           import android.content.SharedPreferences
           import android.content.res.ColorStateList
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
           import android.os.Bundle
           import android.text.InputType
           import android.view.Gravity
@@ -143,7 +174,7 @@ jobs:
 
           data class Engine(val name: String, val search: String, val home: String)
 
-          class Tab(val web: WebView, var title: String, val incognito: Boolean) {
+          class Tab(val web: WebView?, var title: String, val incognito: Boolean) {
               var home = true
           }
 
@@ -167,6 +198,7 @@ jobs:
               private val bookmarks = ArrayList<String>()
               private lateinit var prefs: SharedPreferences
               private var dark = true
+              private var webError: String? = null
 
               private lateinit var root: LinearLayout
               private lateinit var urlBar: EditText
@@ -320,28 +352,35 @@ jobs:
               }
 
               private fun newTab(incognito: Boolean): Tab {
-                  val wv = WebView(this)
-                  wv.settings.javaScriptEnabled = true
-                  wv.settings.domStorageEnabled = true
+                  val wv: WebView? = try {
+                      WebView(this).also {
+                          it.settings.javaScriptEnabled = true
+                          it.settings.domStorageEnabled = true
+                      }
+                  } catch (e: Throwable) {
+                      webError = e.message ?: "WebView indisponibil"
+                      null
+                  }
 
                   val tab = Tab(wv, "Filă nouă", incognito)
 
-                  wv.webViewClient = object : WebViewClient() {
-                      override fun onPageFinished(view: WebView?, pageUrl: String?) {
-                          val t: String = view?.title ?: ""
-                          tab.title = if (t.isBlank()) (pageUrl ?: tab.title) else t
-                          if (!tab.incognito && pageUrl != null && pageUrl != "about:blank") {
-                              addHistory(pageUrl)
+                  if (wv != null) {
+                      wv.webViewClient = object : WebViewClient() {
+                          override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                              val t: String = view?.title ?: ""
+                              tab.title = if (t.isBlank()) (pageUrl ?: tab.title) else t
+                              if (!tab.incognito && pageUrl != null && pageUrl != "about:blank") {
+                                  addHistory(pageUrl)
+                              }
+                              refresh()
                           }
-                          refresh()
                       }
-                  }
-
-                  wv.webChromeClient = object : WebChromeClient() {
-                      override fun onProgressChanged(view: WebView?, p: Int) {
-                          if (tab === cur) {
-                              progress.progress = p
-                              progress.visibility = if (p >= 100) View.GONE else View.VISIBLE
+                      wv.webChromeClient = object : WebChromeClient() {
+                          override fun onProgressChanged(view: WebView?, p: Int) {
+                              if (tab === cur) {
+                                  progress.progress = p
+                                  progress.visibility = if (p >= 100) View.GONE else View.VISIBLE
+                              }
                           }
                       }
                   }
@@ -354,7 +393,8 @@ jobs:
               private fun show(tab: Tab) {
                   cur = tab
                   content.removeAllViews()
-                  val v: View = if (tab.home) homePanel() else tab.web
+                  val w = tab.web
+                  val v: View = if (tab.home) homePanel() else (w ?: homePanel())
                   content.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
                   progress.visibility = View.GONE
                   refresh()
@@ -363,25 +403,38 @@ jobs:
               private fun refresh() {
                   val t = cur ?: return
                   if (!urlBar.hasFocus()) {
-                      urlBar.setText(if (t.home) "" else (t.web.url ?: ""))
+                      urlBar.setText(if (t.home) "" else (t.web?.url ?: ""))
                   }
-                  btnBack.alpha = if (!t.home && t.web.canGoBack()) 1f else 0.35f
-                  btnFwd.alpha = if (!t.home && t.web.canGoForward()) 1f else 0.35f
+                  val w = t.web
+                  val canBack = !t.home && w != null && w.canGoBack()
+                  val canFwd = !t.home && w != null && w.canGoForward()
+                  btnBack.alpha = if (canBack) 1f else 0.35f
+                  btnFwd.alpha = if (canFwd) 1f else 0.35f
                   tabCount.text = tabs.size.toString()
               }
 
               private fun openUrl(url: String) {
                   val t = cur ?: return
+                  val w = t.web
+                  if (w == null) {
+                      try {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                      } catch (e: Throwable) {
+                          toast("Nu pot deschide linkul")
+                      }
+                      return
+                  }
                   t.home = false
-                  t.web.loadUrl(url)
+                  w.loadUrl(url)
                   show(t)
               }
 
               private fun goBack() {
                   val t = cur ?: return
-                  if (t.home) return
-                  if (t.web.canGoBack()) {
-                      t.web.goBack()
+                  val w = t.web
+                  if (t.home || w == null) return
+                  if (w.canGoBack()) {
+                      w.goBack()
                   } else {
                       t.home = true
                       show(t)
@@ -390,7 +443,8 @@ jobs:
 
               private fun forward() {
                   val t = cur ?: return
-                  if (!t.home && t.web.canGoForward()) t.web.goForward()
+                  val w = t.web ?: return
+                  if (!t.home && w.canGoForward()) w.goForward()
               }
 
               private fun goHome() {
@@ -401,7 +455,8 @@ jobs:
 
               private fun reload() {
                   val t = cur ?: return
-                  if (!t.home) t.web.reload()
+                  val w = t.web
+                  if (!t.home && w != null) w.reload()
               }
 
               private fun go(input: String) {
@@ -420,7 +475,7 @@ jobs:
 
               private fun closeTab(t: Tab) {
                   if (tabs.size == 1) {
-                      t.web.loadUrl("about:blank")
+                      t.web?.loadUrl("about:blank")
                       t.home = true
                       show(t)
                       return
@@ -428,13 +483,13 @@ jobs:
                   val wasCur = t === cur
                   val i = tabs.indexOf(t)
                   tabs.remove(t)
-                  t.web.destroy()
+                  t.web?.destroy()
                   if (wasCur) show(tabs[maxOf(0, i - 1)]) else refresh()
               }
 
               private fun closeAll() {
                   content.removeAllViews()
-                  for (t in tabs) t.web.destroy()
+                  for (t in tabs) t.web?.destroy()
                   tabs.clear()
                   cur = null
                   newTab(false)
@@ -464,6 +519,15 @@ jobs:
                       imm.showSoftInput(urlBar, 0)
                   }
                   col.addView(search, lp(MATCH, WRAP, 18, 24))
+
+                  val err = webError
+                  if (err != null) {
+                      val note = TextView(this)
+                      note.text = "Motorul de pagini nu pornește pe telefonul ăsta. Site-urile se deschid în browserul telefonului."
+                      note.textSize = 13f
+                      note.setTextColor(muted())
+                      col.addView(note, lp(MATCH, WRAP, 0, 16))
+                  }
 
                   val tiles = listOf(
                       Tile(engine().name, "G", accent) { openUrl(engine().home) },
@@ -545,7 +609,7 @@ jobs:
 
               private fun addBookmark() {
                   val t = cur
-                  val url = if (t != null && !t.home) t.web.url else null
+                  val url = if (t != null && !t.home) t.web?.url else null
                   if (url == null) {
                       toast("Deschide mai întâi o pagină")
                       return
@@ -620,7 +684,7 @@ jobs:
                                   toast("Istoricul a fost șters")
                               }
                               4 -> closeAll()
-                              5 -> info("Killa Browser", "Versiunea 0.6.0\nMotor: WebView (Chromium)")
+                              5 -> info("Killa Browser", "Versiunea 0.7.0\nMotor: WebView (Chromium)")
                           }
                       }
                       .setNegativeButton("Anulează", null)
