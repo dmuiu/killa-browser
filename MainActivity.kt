@@ -12,9 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -26,11 +24,14 @@ class MainActivity : Activity() {
     private lateinit var session: GeckoSession
     private lateinit var geckoView: GeckoView
     private lateinit var addressBar: EditText
-    private lateinit var progressBar: ProgressBar
+    private lateinit var backButton: Button
+    private lateinit var forwardButton: Button
+
+    private var canGoBack = false
+    private var canGoForward = false
 
     private val backgroundColor = Color.rgb(15, 17, 23)
     private val surfaceColor = Color.rgb(29, 32, 42)
-    private val accentColor = Color.rgb(125, 145, 255)
     private val textColor = Color.WHITE
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,16 +41,41 @@ class MainActivity : Activity() {
         window.navigationBarColor = backgroundColor
 
         runtime = GeckoRuntime.getDefault(this)
+
         session = GeckoSession()
+
+        session.setNavigationDelegate(
+            object : GeckoSession.NavigationDelegate {
+
+                override fun onCanGoBack(
+                    session: GeckoSession,
+                    canGoBack: Boolean
+                ) {
+                    this@MainActivity.canGoBack = canGoBack
+                    updateNavigationButtons()
+                }
+
+                override fun onCanGoForward(
+                    session: GeckoSession,
+                    canGoForward: Boolean
+                ) {
+                    this@MainActivity.canGoForward = canGoForward
+                    updateNavigationButtons()
+                }
+            }
+        )
+
         session.open(runtime)
 
         createInterface()
 
         geckoView.setSession(session)
+
         loadPage("https://www.google.com")
     }
 
     private fun createInterface() {
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(backgroundColor)
@@ -82,11 +108,10 @@ class MainActivity : Activity() {
             setHintTextColor(Color.LTGRAY)
             setTextColor(textColor)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(14, 10, 14, 10)
             setBackgroundColor(surfaceColor)
-            setSelectAllOnFocus(false)
         }
 
         addressBar.setOnEditorActionListener { _, actionId, _ ->
@@ -122,13 +147,16 @@ class MainActivity : Activity() {
             setPadding(0, 10, 0, 4)
         }
 
-        controls.addView(createButton("←") {
-            if (session.canGoBack()) session.goBack()
-        })
+        backButton = createButton("←") {
+            if (canGoBack) session.goBack()
+        }
 
-        controls.addView(createButton("→") {
-            if (session.canGoForward()) session.goForward()
-        })
+        forwardButton = createButton("→") {
+            if (canGoForward) session.goForward()
+        }
+
+        controls.addView(backButton)
+        controls.addView(forwardButton)
 
         controls.addView(createButton("↻") {
             session.reload()
@@ -139,24 +167,6 @@ class MainActivity : Activity() {
         })
 
         header.addView(controls)
-
-        progressBar = ProgressBar(
-            this,
-            null,
-            android.R.attr.progressBarStyleHorizontal
-        ).apply {
-            max = 100
-            progress = 0
-            visibility = View.GONE
-        }
-
-        header.addView(
-            progressBar,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                3
-            )
-        )
 
         geckoView = GeckoView(this)
 
@@ -178,6 +188,8 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+
+        updateNavigationButtons()
     }
 
     private fun createButton(
@@ -191,8 +203,21 @@ class MainActivity : Activity() {
             setBackgroundColor(surfaceColor)
             isAllCaps = false
             setPadding(10, 4, 10, 4)
-            setOnClickListener { action() }
+            setOnClickListener {
+                action()
+            }
         }
+    }
+
+    private fun updateNavigationButtons() {
+        if (!::backButton.isInitialized) return
+        if (!::forwardButton.isInitialized) return
+
+        backButton.isEnabled = canGoBack
+        forwardButton.isEnabled = canGoForward
+
+        backButton.alpha = if (canGoBack) 1f else 0.4f
+        forwardButton.alpha = if (canGoForward) 1f else 0.4f
     }
 
     private fun loadPage(input: String) {
@@ -216,8 +241,9 @@ class MainActivity : Activity() {
         session.loadUri(url)
     }
 
+    @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        if (session.canGoBack()) {
+        if (canGoBack) {
             session.goBack()
         } else {
             super.onBackPressed()
