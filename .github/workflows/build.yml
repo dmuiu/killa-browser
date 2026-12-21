@@ -1,3 +1,64 @@
+===== ./app/build.gradle.kts =====
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "ro.killa.browser"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "ro.killa.browser"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 10
+        versionName = "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+===== ./app/src/main/AndroidManifest.xml =====
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
+
+===== ./app/src/main/java/ro/killa/browser/MainActivity.kt =====
 package ro.killa.browser
 
 import android.app.Activity
@@ -257,7 +318,8 @@ class MainActivity : Activity() {
         prefs.edit().putString("lang", code).apply()
         recreate()
     }
-        private fun newTab(incognito: Boolean): Tab {
+
+    private fun newTab(incognito: Boolean): Tab {
         val wv: WebView? = try {
             WebView(this).also {
                 it.settings.javaScriptEnabled = true
@@ -428,7 +490,8 @@ class MainActivity : Activity() {
         inPanel = false
         newTab(false)
     }
-        private fun header(title: String, onBack: () -> Unit): LinearLayout {
+
+    private fun header(title: String, onBack: () -> Unit): LinearLayout {
         val h = LinearLayout(this)
         h.orientation = LinearLayout.HORIZONTAL
         h.gravity = Gravity.CENTER_VERTICAL
@@ -685,7 +748,8 @@ class MainActivity : Activity() {
         toast(tr("Fundal resetat", "Background reset"))
         refreshPanel()
     }
-        private fun homePanel(): View {
+
+    private fun homePanel(): View {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(bg())
 
@@ -934,3 +998,104 @@ class MainActivity : Activity() {
         }
     }
 }
+
+===== ./app/src/main/res/drawable/ic_launcher_background.xml =====
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#34A853" />
+</shape>
+
+===== ./app/src/main/res/drawable/ic_launcher_foreground.xml =====
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,30 L50,30 L50,50 L66,30 L78,30 L60,54 L80,78 L68,78 L50,58 L50,78 L40,78 Z" />
+</vector>
+
+===== ./app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml =====
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+
+===== ./app/src/main/res/values/strings.xml =====
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Killa Browser</string>
+</resources>
+
+===== ./build.gradle.kts =====
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+}
+
+===== ./gradle.properties =====
+android.useAndroidX=true
+
+===== ./settings.gradle.kts =====
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "KillaBrowser"
+include(":app")
+
+===== .github/workflows/build.yml =====
+name: Build Killa Browser APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dezarhivează sursele
+        run: unzip -o killa-src.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Publică APK ca Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk killa-browser.apk
+          TAG="killa-v${{ github.run_number }}"
+          gh release create "$TAG" killa-browser.apk \
+            --title "Killa Browser $TAG" \
+            --notes "Descarcă killa-browser.apk direct pe telefon."
