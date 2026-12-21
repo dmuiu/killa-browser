@@ -15,6 +15,10 @@ jobs:
         run: |
           mkdir -p app/src/main/java/ro/killa/browser app/src/main/res/layout app/src/main/res/values
 
+          V=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-release/maven-metadata.xml | grep -oP '<release>\K[^<]+' | head -1)
+          echo "Versiunea GeckoView: $V"
+          printf 'android.useAndroidX=true\ngeckoviewVersion=%s\n' "$V" > gradle.properties
+
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
               repositories {
@@ -41,11 +45,6 @@ jobs:
               id("com.android.application") version "8.5.2" apply false
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          android.useAndroidX=true
-          geckoviewVersion=128.0.20240625135555
           EOF
 
           cat > app/build.gradle.kts <<'EOF'
