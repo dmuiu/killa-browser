@@ -1,0 +1,310 @@
+name: Build Killa Browser APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Creează fișierele proiectului
+        run: |
+          mkdir -p app/src/main/java/ro/killa/browser app/src/main/res/layout app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url = uri("https://maven.mozilla.org/maven2/") }
+              }
+          }
+
+          rootProject.name = "KillaBrowser"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          geckoviewVersion=128.0.20240625135555
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "ro.killa.browser"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "ro.killa.browser"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("org.mozilla.geckoview:geckoview-release:${property("geckoviewVersion")}")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+              </application>
+
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Killa Browser</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="horizontal"
+                  android:gravity="center_vertical"
+                  android:padding="4dp">
+
+                  <Button
+                      android:id="@+id/btnBack"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="←"
+                      android:enabled="false" />
+
+                  <Button
+                      android:id="@+id/btnForward"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="→"
+                      android:enabled="false" />
+
+                  <Button
+                      android:id="@+id/btnReload"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="⟳" />
+
+                  <EditText
+                      android:id="@+id/urlBar"
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_weight="1"
+                      android:hint="Caută sau scrie o adresă"
+                      android:inputType="textUri"
+                      android:imeOptions="actionGo"
+                      android:singleLine="true" />
+              </LinearLayout>
+
+              <org.mozilla.geckoview.GeckoView
+                  android:id="@+id/geckoview"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1" />
+
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/ro/killa/browser/MainActivity.kt <<'EOF'
+          package ro.killa.browser
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.inputmethod.EditorInfo
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.Button
+          import android.widget.EditText
+          import org.mozilla.geckoview.GeckoRuntime
+          import org.mozilla.geckoview.GeckoSession
+          import org.mozilla.geckoview.GeckoView
+          import java.net.URLEncoder
+
+          class MainActivity : Activity() {
+
+              private lateinit var geckoView: GeckoView
+              private lateinit var session: GeckoSession
+              private lateinit var urlBar: EditText
+              private lateinit var btnBack: Button
+              private lateinit var btnForward: Button
+              private lateinit var btnReload: Button
+
+              private var canGoBack = false
+
+              companion object {
+                  private var runtime: GeckoRuntime? = null
+                  private const val START_PAGE = "https://duckduckgo.com"
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+
+                  geckoView = findViewById(R.id.geckoview)
+                  urlBar = findViewById(R.id.urlBar)
+                  btnBack = findViewById(R.id.btnBack)
+                  btnForward = findViewById(R.id.btnForward)
+                  btnReload = findViewById(R.id.btnReload)
+
+                  if (runtime == null) {
+                      runtime = GeckoRuntime.create(applicationContext)
+                  }
+
+                  session = GeckoSession()
+                  session.open(runtime!!)
+                  geckoView.setSession(session)
+
+                  session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                      override fun onLocationChange(
+                          session: GeckoSession,
+                          url: String?,
+                          perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>
+                      ) {
+                          if (!urlBar.hasFocus() && url != null) {
+                              urlBar.setText(url)
+                          }
+                      }
+
+                      override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                          this@MainActivity.canGoBack = canGoBack
+                          btnBack.isEnabled = canGoBack
+                      }
+
+                      override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                          btnForward.isEnabled = canGoForward
+                      }
+                  }
+
+                  btnBack.setOnClickListener { session.goBack() }
+                  btnForward.setOnClickListener { session.goForward() }
+                  btnReload.setOnClickListener { session.reload() }
+
+                  urlBar.setOnEditorActionListener { _, actionId, _ ->
+                      if (actionId == EditorInfo.IME_ACTION_GO) {
+                          navigate(urlBar.text.toString())
+                          true
+                      } else {
+                          false
+                      }
+                  }
+
+                  session.loadUri(START_PAGE)
+              }
+
+              private fun navigate(input: String) {
+                  val text = input.trim()
+                  if (text.isEmpty()) return
+
+                  val url = when {
+                      text.startsWith("http://") || text.startsWith("https://") -> text
+                      text.contains(".") && !text.contains(" ") -> "https://$text"
+                      else -> "https://duckduckgo.com/?q=" + URLEncoder.encode(text, "UTF-8")
+                  }
+
+                  session.loadUri(url)
+
+                  val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                  imm.hideSoftInputFromWindow(urlBar.windowToken, 0)
+                  urlBar.clearFocus()
+              }
+
+              @Deprecated("Folosit pentru compatibilitate cu Activity")
+              override fun onBackPressed() {
+                  if (canGoBack) {
+                      session.goBack()
+                  } else {
+                      super.onBackPressed()
+                  }
+              }
+
+              override fun onDestroy() {
+                  session.close()
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: killa-browser-apk
+          path: app/build/outputs/apk/debug/*.apk
