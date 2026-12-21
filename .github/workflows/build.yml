@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -30,21 +30,58 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Locate Android project
+      - name: Create Android project structure
         run: |
-          if [ -f app/build.gradle.kts ]; then
-            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-          elif [ -f killa-browser/app/build.gradle.kts ]; then
-            echo "PROJECT_DIR=$GITHUB_WORKSPACE/killa-browser" >> "$GITHUB_ENV"
-          else
-            echo "ERROR: Android app folder not found!"
-            find . -maxdepth 4 -type f
-            exit 1
+          mkdir -p app/src/main/java/ro/killa/browser
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+
+          cp MainActivity.kt app/src/main/java/ro/killa/browser/
+          cp AndroidManifest.xml app/src/main/
+          cp strings.xml app/src/main/res/values/
+
+          if [ -f activity_main.xml ]; then
+            mkdir -p app/src/main/res/layout
+            cp activity_main.xml app/src/main/res/layout/
           fi
 
-      - name: Configure Gradle
+      - name: Configure Android module
         run: |
-          cd "$PROJECT_DIR"
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "ro.killa.browser"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "ro.killa.browser"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 10
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -73,15 +110,41 @@ jobs:
           }
           EOF
 
-      - name: Build APK
+      - name: Create launcher icon
         run: |
-          cd "$PROJECT_DIR"
-          gradle :app:assembleDebug --no-daemon --refresh-dependencies
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#34A853"/>
+          </shape>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M40,30 L50,30 L50,50 L66,30 L78,30 L60,54 L80,78 L68,78 L50,58 L50,78 L40,78 Z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon
 
       - name: Prepare APK
         run: |
           mkdir -p release
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" \
+          cp app/build/outputs/apk/debug/app-debug.apk \
             release/Killa-Browser.apk
 
       - name: Upload APK
@@ -91,13 +154,11 @@ jobs:
           path: release/Killa-Browser.apk
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="killa-v${{ github.run_number }}"
-
           gh release create "$TAG" release/Killa-Browser.apk \
             --title "Killa Browser $TAG" \
             --notes "Killa Browser Android APK"
-
