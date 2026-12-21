@@ -16,39 +16,57 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Find project directory
+        run: |
+          if [ -f settings.gradle.kts ]; then
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          elif [ -f killa-browser/settings.gradle.kts ]; then
+            PROJECT_DIR="$GITHUB_WORKSPACE/killa-browser"
+          else
+            echo "Project not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon
-
-      - name: Rename APK
         run: |
-          mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/Killa-Browser.apk
+          cd "$PROJECT_DIR"
+          gradle :app:assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Prepare APK
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" \
+            "$GITHUB_WORKSPACE/release/Killa-Browser.apk"
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Killa-Browser-APK
           path: release/Killa-Browser.apk
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Create Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="killa-v${{ github.run_number }}"
+
           gh release create "$TAG" release/Killa-Browser.apk \
             --title "Killa Browser $TAG" \
             --notes "Killa Browser Android APK"
