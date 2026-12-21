@@ -58,8 +58,8 @@ jobs:
                   applicationId = "ro.killa.browser"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "0.2.0"
+                  versionCode = 3
+                  versionName = "0.3.0"
               }
 
               buildTypes {
@@ -279,6 +279,7 @@ jobs:
           import android.app.AlertDialog
           import android.content.SharedPreferences
           import android.graphics.Color
+          import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.os.Bundle
           import android.text.TextUtils
@@ -294,12 +295,16 @@ jobs:
           import android.widget.FrameLayout
           import android.widget.LinearLayout
           import android.widget.ProgressBar
+          import android.widget.ScrollView
           import android.widget.TextView
+          import android.widget.Toast
           import java.net.URLEncoder
 
           data class SearchEngine(val name: String, val searchUrl: String, val homeUrl: String)
 
-          class BrowserTab(val webView: WebView, var title: String)
+          class BrowserTab(val webView: WebView, var title: String, val incognito: Boolean) {
+              var showHome: Boolean = true
+          }
 
           class MainActivity : Activity() {
 
@@ -314,6 +319,8 @@ jobs:
               private var current: BrowserTab? = null
               private var darkMode = true
               private lateinit var prefs: SharedPreferences
+              private val history = mutableListOf<String>()
+              private val bookmarks = mutableListOf<String>()
 
               private lateinit var root: LinearLayout
               private lateinit var topBar: LinearLayout
@@ -364,7 +371,7 @@ jobs:
 
                   prefs = getSharedPreferences("killa", MODE_PRIVATE)
                   darkMode = prefs.getBoolean("dark", true)
-                  applyTheme()
+                  loadLists()
 
                   urlBar.setOnEditorActionListener { _, actionId, _ ->
                       if (actionId == EditorInfo.IME_ACTION_GO) {
@@ -375,19 +382,30 @@ jobs:
                       }
                   }
 
-                  btnNewTab.setOnClickListener { openTab(homeUrl()) }
-                  btnBack.setOnClickListener {
-                      current?.webView?.let { if (it.canGoBack()) it.goBack() }
-                  }
+                  btnNewTab.setOnClickListener { openNewTab(false) }
+                  btnBack.setOnClickListener { goBack() }
                   btnForward.setOnClickListener {
-                      current?.webView?.let { if (it.canGoForward()) it.goForward() }
+                      val tab = current
+                      if (tab != null && !tab.showHome && tab.webView.canGoForward()) {
+                          tab.webView.goForward()
+                      }
                   }
-                  btnHome.setOnClickListener { current?.webView?.loadUrl(homeUrl()) }
-                  btnReload.setOnClickListener { current?.webView?.reload() }
+                  btnHome.setOnClickListener {
+                      val tab = current
+                      if (tab != null) {
+                          tab.showHome = true
+                          selectTab(tab)
+                      }
+                  }
+                  btnReload.setOnClickListener {
+                      val tab = current
+                      if (tab != null && !tab.showHome) tab.webView.reload()
+                  }
                   btnTabs.setOnClickListener { showTabsDialog() }
                   btnMenu.setOnClickListener { showSettings() }
 
-                  openTab(homeUrl())
+                  applyTheme()
+                  openNewTab(false)
               }
 
               private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -400,7 +418,23 @@ jobs:
 
               private fun currentEngine(): SearchEngine = engines[prefs.getInt("engine", 0)]
 
-              private fun homeUrl(): String = currentEngine().homeUrl
+              private fun loadLists() {
+                  history.clear()
+                  history.addAll(prefs.getString("history", "")!!.split("\n").filter { it.isNotBlank() })
+                  bookmarks.clear()
+                  bookmarks.addAll(prefs.getString("bookmarks", "")!!.split("\n").filter { it.isNotBlank() })
+              }
+
+              private fun saveBookmarks() {
+                  prefs.edit().putString("bookmarks", bookmarks.joinToString("\n")).apply()
+              }
+
+              private fun addHistory(url: String) {
+                  history.remove(url)
+                  history.add(0, url)
+                  while (history.size > 200) history.removeAt(history.size - 1)
+                  prefs.edit().putString("history", history.joinToString("\n")).apply()
+              }
 
               private fun applyTheme() {
                   root.setBackgroundColor(colorBg)
@@ -418,20 +452,24 @@ jobs:
                   for (view in listOf(btnBack, btnForward, btnHome, btnReload, btnTabs, btnMenu)) {
                       view.setTextColor(colorText)
                   }
+                  current?.let { selectTab(it) }
                   renderTabs()
               }
 
-              private fun openTab(url: String) {
+              private fun openNewTab(incognito: Boolean) {
                   val wv = WebView(this)
                   wv.settings.javaScriptEnabled = true
                   wv.settings.domStorageEnabled = true
 
-                  val tab = BrowserTab(wv, "Filă nouă")
+                  val tab = BrowserTab(wv, "Filă nouă", incognito)
 
                   wv.webViewClient = object : WebViewClient() {
                       override fun onPageFinished(view: WebView?, pageUrl: String?) {
                           val t = view?.title
                           tab.title = if (!t.isNullOrBlank()) t else (pageUrl ?: tab.title)
+                          if (!tab.incognito && pageUrl != null && pageUrl != "about:blank") {
+                              addHistory(pageUrl)
+                          }
                           updateUi()
                       }
                   }
@@ -447,14 +485,14 @@ jobs:
 
                   tabs.add(tab)
                   selectTab(tab)
-                  wv.loadUrl(url)
               }
 
               private fun selectTab(tab: BrowserTab) {
                   current = tab
                   webContainer.removeAllViews()
+                  val view: View = if (tab.showHome) buildHomePanel() else tab.webView
                   webContainer.addView(
-                      tab.webView,
+                      view,
                       FrameLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT,
                           ViewGroup.LayoutParams.MATCH_PARENT
@@ -464,9 +502,29 @@ jobs:
                   updateUi()
               }
 
+              private fun loadInCurrent(url: String) {
+                  val tab = current ?: return
+                  tab.showHome = false
+                  tab.webView.loadUrl(url)
+                  selectTab(tab)
+              }
+
+              private fun goBack() {
+                  val tab = current ?: return
+                  if (tab.showHome) return
+                  if (tab.webView.canGoBack()) {
+                      tab.webView.goBack()
+                  } else {
+                      tab.showHome = true
+                      selectTab(tab)
+                  }
+              }
+
               private fun closeTab(tab: BrowserTab) {
                   if (tabs.size == 1) {
-                      tab.webView.loadUrl(homeUrl())
+                      tab.webView.loadUrl("about:blank")
+                      tab.showHome = true
+                      selectTab(tab)
                       return
                   }
                   val index = tabs.indexOf(tab)
@@ -480,20 +538,21 @@ jobs:
               }
 
               private fun closeAllTabs() {
-                  val keep = current ?: return
-                  tabs.filter { it != keep }.forEach { it.webView.destroy() }
-                  tabs.retainAll { it == keep }
-                  updateUi()
+                  webContainer.removeAllViews()
+                  tabs.forEach { it.webView.destroy() }
+                  tabs.clear()
+                  current = null
+                  openNewTab(false)
               }
 
               private fun updateUi() {
                   val tab = current ?: return
                   val wv = tab.webView
                   if (!urlBar.hasFocus()) {
-                      urlBar.setText(wv.url ?: "")
+                      urlBar.setText(if (tab.showHome) "" else (wv.url ?: ""))
                   }
-                  btnBack.alpha = if (wv.canGoBack()) 1f else 0.35f
-                  btnForward.alpha = if (wv.canGoForward()) 1f else 0.35f
+                  btnBack.alpha = if (!tab.showHome && wv.canGoBack()) 1f else 0.35f
+                  btnForward.alpha = if (!tab.showHome && wv.canGoForward()) 1f else 0.35f
                   btnTabs.text = tabs.size.toString()
                   renderTabs()
               }
@@ -504,38 +563,143 @@ jobs:
                   for (tab in tabs) {
                       val active = tab == current
 
-                      val chip = LinearLayout(this).apply {
-                          orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
-                          background = roundedBg(if (active) colorAccent else colorSurface, 18)
-                          setPadding(dp(12), dp(6), dp(6), dp(6))
-                          layoutParams = LinearLayout.LayoutParams(dp(160), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                              setMargins(0, 0, dp(6), 0)
-                          }
-                          setOnClickListener { selectTab(tab) }
+                      val chip = LinearLayout(this)
+                      chip.orientation = LinearLayout.HORIZONTAL
+                      chip.gravity = Gravity.CENTER_VERTICAL
+                      chip.background = roundedBg(if (active) colorAccent else colorSurface, 18)
+                      chip.setPadding(dp(12), dp(6), dp(6), dp(6))
+                      chip.layoutParams = LinearLayout.LayoutParams(dp(160), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                          setMargins(0, 0, dp(6), 0)
                       }
+                      chip.setOnClickListener { selectTab(tab) }
 
-                      val title = TextView(this).apply {
-                          text = tab.title.ifBlank { "Filă nouă" }
-                          maxLines = 1
-                          ellipsize = TextUtils.TruncateAt.END
-                          textSize = 13f
-                          setTextColor(if (active) Color.WHITE else colorText)
-                          layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                      }
+                      val title = TextView(this)
+                      title.text = tab.title.ifBlank { "Filă nouă" }
+                      title.maxLines = 1
+                      title.ellipsize = TextUtils.TruncateAt.END
+                      title.textSize = 13f
+                      title.setTextColor(if (active) Color.WHITE else colorText)
+                      title.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 
-                      val close = TextView(this).apply {
-                          text = "✕"
-                          textSize = 13f
-                          setTextColor(if (active) Color.WHITE else colorText)
-                          setPadding(dp(8), 0, dp(4), 0)
-                          setOnClickListener { closeTab(tab) }
-                      }
+                      val close = TextView(this)
+                      close.text = "✕"
+                      close.textSize = 13f
+                      close.setTextColor(if (active) Color.WHITE else colorText)
+                      close.setPadding(dp(8), 0, dp(4), 0)
+                      close.setOnClickListener { closeTab(tab) }
 
                       chip.addView(title)
                       chip.addView(close)
                       tabStrip.addView(chip)
                   }
+              }
+
+              private fun shortcut(label: String, icon: String, onClick: () -> Unit): LinearLayout {
+                  val item = LinearLayout(this)
+                  item.orientation = LinearLayout.VERTICAL
+                  item.gravity = Gravity.CENTER_HORIZONTAL
+                  item.setPadding(0, dp(8), 0, dp(8))
+                  item.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+
+                  val circle = TextView(this)
+                  circle.text = icon
+                  circle.textSize = 22f
+                  circle.gravity = Gravity.CENTER
+                  circle.setTextColor(colorText)
+                  circle.background = roundedBg(colorSurface, 28)
+                  circle.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+
+                  val text = TextView(this)
+                  text.text = label
+                  text.textSize = 12f
+                  text.setTextColor(colorText)
+                  text.gravity = Gravity.CENTER
+                  text.setPadding(0, dp(6), 0, 0)
+
+                  item.addView(circle)
+                  item.addView(text)
+                  item.setOnClickListener { onClick() }
+                  return item
+              }
+
+              private fun buildHomePanel(): View {
+                  val content = LinearLayout(this)
+                  content.orientation = LinearLayout.VERTICAL
+                  content.setBackgroundColor(colorBg)
+                  content.setPadding(dp(16), dp(24), dp(16), dp(16))
+
+                  val title = TextView(this)
+                  title.text = "Killa"
+                  title.textSize = 32f
+                  title.setTextColor(colorText)
+                  title.setTypeface(null, Typeface.BOLD)
+                  content.addView(title)
+
+                  val search = TextView(this)
+                  search.text = "Caută sau scrie o adresă"
+                  search.textSize = 16f
+                  search.setTextColor(Color.GRAY)
+                  search.background = roundedBg(colorSurface, 22)
+                  search.setPadding(dp(18), dp(14), dp(18), dp(14))
+                  search.setOnClickListener {
+                      urlBar.requestFocus()
+                      val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                      imm.showSoftInput(urlBar, 0)
+                  }
+                  content.addView(
+                      search,
+                      LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                          topMargin = dp(16)
+                          bottomMargin = dp(20)
+                      }
+                  )
+
+                  val row1 = LinearLayout(this)
+                  row1.orientation = LinearLayout.HORIZONTAL
+                  row1.addView(shortcut("Descărcări", "⬇") { info("Descărcări", "Nu ai descărcări încă. Funcția vine în versiunea următoare.") })
+                  row1.addView(shortcut("Istoric", "⟲") { showHistory() })
+                  row1.addView(shortcut("Marcaje", "★") { showBookmarks() })
+                  row1.addView(shortcut("Incognito", "◐") { openNewTab(true) })
+                  content.addView(row1)
+
+                  val row2 = LinearLayout(this)
+                  row2.orientation = LinearLayout.HORIZONTAL
+                  row2.addView(shortcut("Filă nouă", "+") { openNewTab(false) })
+                  row2.addView(shortcut("Motor", "⌕") { showEngineDialog() })
+                  row2.addView(shortcut("Setări", "⚙") { showSettings() })
+                  row2.addView(shortcut("Despre", "?") { info("Killa Browser", "Versiunea 0.3.0\nMotor: WebView (Chromium)") })
+                  content.addView(row2)
+
+                  val card = LinearLayout(this)
+                  card.orientation = LinearLayout.VERTICAL
+                  card.background = roundedBg(colorSurface, 18)
+                  card.setPadding(dp(16), dp(14), dp(16), dp(14))
+
+                  val cardTitle = TextView(this)
+                  cardTitle.text = "Date salvate"
+                  cardTitle.textSize = 15f
+                  cardTitle.setTextColor(colorText)
+                  cardTitle.setTypeface(null, Typeface.BOLD)
+
+                  val cardBody = TextView(this)
+                  cardBody.text = "Istoric: ${history.size} pagini\nMarcaje: ${bookmarks.size} salvate"
+                  cardBody.textSize = 14f
+                  cardBody.setTextColor(Color.GRAY)
+                  cardBody.setPadding(0, dp(6), 0, 0)
+
+                  card.addView(cardTitle)
+                  card.addView(cardBody)
+                  content.addView(
+                      card,
+                      LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                          topMargin = dp(24)
+                      }
+                  )
+
+                  val scroll = ScrollView(this)
+                  scroll.setBackgroundColor(colorBg)
+                  scroll.addView(content)
+                  return scroll
               }
 
               private fun navigate(input: String) {
@@ -548,11 +712,55 @@ jobs:
                       else -> currentEngine().searchUrl + URLEncoder.encode(text, "UTF-8")
                   }
 
-                  current?.webView?.loadUrl(url)
+                  loadInCurrent(url)
 
                   val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
                   imm.hideSoftInputFromWindow(urlBar.windowToken, 0)
                   urlBar.clearFocus()
+              }
+
+              private fun addBookmark() {
+                  val tab = current
+                  val url = if (tab != null && !tab.showHome) tab.webView.url else null
+                  if (url == null) {
+                      Toast.makeText(this, "Deschide mai întâi o pagină", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  if (!bookmarks.contains(url)) {
+                      bookmarks.add(0, url)
+                      saveBookmarks()
+                  }
+                  Toast.makeText(this, "Marcaj salvat", Toast.LENGTH_SHORT).show()
+              }
+
+              private fun showHistory() {
+                  if (history.isEmpty()) {
+                      info("Istoric", "Nu ai pagini în istoric încă.")
+                      return
+                  }
+                  val items = history.toTypedArray()
+                  AlertDialog.Builder(this)
+                      .setTitle("Istoric")
+                      .setItems(items) { _, which -> loadInCurrent(items[which]) }
+                      .setNeutralButton("Șterge") { _, _ ->
+                          history.clear()
+                          prefs.edit().remove("history").apply()
+                      }
+                      .setNegativeButton("Închide", null)
+                      .show()
+              }
+
+              private fun showBookmarks() {
+                  val items = bookmarks.toTypedArray()
+                  val builder = AlertDialog.Builder(this).setTitle("Marcaje")
+                  if (items.isEmpty()) {
+                      builder.setMessage("Nu ai marcaje încă.")
+                  } else {
+                      builder.setItems(items) { _, which -> loadInCurrent(items[which]) }
+                  }
+                  builder.setPositiveButton("Marchează pagina") { _, _ -> addBookmark() }
+                  builder.setNegativeButton("Închide", null)
+                  builder.show()
               }
 
               private fun showTabsDialog() {
@@ -560,6 +768,7 @@ jobs:
                   AlertDialog.Builder(this)
                       .setTitle("File (${tabs.size})")
                       .setItems(titles) { _, which -> selectTab(tabs[which]) }
+                      .setPositiveButton("Filă nouă") { _, _ -> openNewTab(false) }
                       .setNegativeButton("Închide", null)
                       .show()
               }
@@ -568,6 +777,7 @@ jobs:
                   val items = arrayOf(
                       "Motor de căutare: ${currentEngine().name}",
                       if (darkMode) "Mod luminos" else "Mod întunecat",
+                      "Șterge istoricul",
                       "Închide toate filele",
                       "Despre Killa Browser"
                   )
@@ -581,12 +791,13 @@ jobs:
                                   prefs.edit().putBoolean("dark", darkMode).apply()
                                   applyTheme()
                               }
-                              2 -> closeAllTabs()
-                              3 -> AlertDialog.Builder(this)
-                                  .setTitle("Killa Browser")
-                                  .setMessage("Versiunea 0.2.0\nMotor: WebView (Chromium)")
-                                  .setPositiveButton("OK", null)
-                                  .show()
+                              2 -> {
+                                  history.clear()
+                                  prefs.edit().remove("history").apply()
+                                  Toast.makeText(this, "Istoricul a fost șters", Toast.LENGTH_SHORT).show()
+                              }
+                              3 -> closeAllTabs()
+                              4 -> info("Killa Browser", "Versiunea 0.3.0\nMotor: WebView (Chromium)")
                           }
                       }
                       .setNegativeButton("Anulează", null)
@@ -605,10 +816,18 @@ jobs:
                       .show()
               }
 
+              private fun info(title: String, message: String) {
+                  AlertDialog.Builder(this)
+                      .setTitle(title)
+                      .setMessage(message)
+                      .setPositiveButton("OK", null)
+                      .show()
+              }
+
               override fun onBackPressed() {
-                  val wv = current?.webView
-                  if (wv != null && wv.canGoBack()) {
-                      wv.goBack()
+                  val tab = current
+                  if (tab != null && !tab.showHome) {
+                      goBack()
                   } else {
                       super.onBackPressed()
                   }
