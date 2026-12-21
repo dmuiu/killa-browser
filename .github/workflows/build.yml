@@ -15,9 +15,16 @@ jobs:
         run: |
           mkdir -p app/src/main/java/ro/killa/browser app/src/main/res/layout app/src/main/res/values
 
-          V=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-release/ | grep -oE '[0-9]+\.[0-9]+\.[0-9]{14}' | sort -uV | tail -1)
+          META_URL=https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-release/maven-metadata.xml
+          curl -fsSL "$META_URL" -o meta.xml || { echo "Nu pot descărca $META_URL"; exit 1; }
+
+          V=$(grep -oE '<version>[^<]+</version>' meta.xml | sed -E 's#</?version>##g' | grep -E '^[0-9]+\.[0-9]+' | tail -1)
           echo "Versiunea GeckoView: $V"
-          if [ -z "$V" ]; then echo "Nu am găsit versiunea GeckoView"; exit 1; fi
+          if [ -z "$V" ]; then
+            echo "Conținutul metadatelor:"
+            head -c 2000 meta.xml
+            exit 1
+          fi
           printf 'android.useAndroidX=true\ngeckoviewVersion=%s\n' "$V" > gradle.properties
 
           cat > settings.gradle.kts <<'EOF'
