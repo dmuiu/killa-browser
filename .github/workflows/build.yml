@@ -1,166 +1,40 @@
-
 name: Build Killa Browser APK
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
-
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - name: Dezarhivează sursele
+        run: unzip -o killa-src.zip
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Prepare Android SDK
-        run: |
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-
-          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            echo "Android SDK command line tools not found."
-            find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager
-            exit 1
-          fi
-
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
-
-      - name: Prepare project
-        run: |
-          mkdir -p app/src/main/java/ro/killa/browser
-          mkdir -p app/src/main/res/layout
-          mkdir -p app/src/main/res/values
-
-          if [ -f MainActivity.kt ]; then
-            cp MainActivity.kt app/src/main/java/ro/killa/browser/MainActivity.kt
-          fi
-
-          if [ -f activity_main.xml ]; then
-            cp activity_main.xml app/src/main/res/layout/activity_main.xml
-          fi
-
-          if [ -f AndroidManifest.xml ]; then
-            cp AndroidManifest.xml app/src/main/AndroidManifest.xml
-          fi
-
-          if [ -f strings.xml ]; then
-            cp strings.xml app/src/main/res/values/strings.xml
-          fi
-
-      - name: Configure repositories
-        run: |
-          cat > settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-                  maven { url = uri("https://maven.mozilla.org/maven2/") }
-              }
-          }
-
-          rootProject.name = "KillaBrowser"
-          include(":app")
-          EOF
-
-      - name: Configure Gradle
-        run: |
-          cat > build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          kotlin.code.style=official
-          EOF
-
-      - name: Configure app
-        run: |
-          cat > app/build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
-
-          android {
-              namespace = "ro.killa.browser"
-              compileSdk = 34
-
-              defaultConfig {
-                  applicationId = "ro.killa.browser"
-                  minSdk = 26
-                  targetSdk = 34
-                  versionCode = 10
-                  versionName = "1.0.0"
-              }
-
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-
-          dependencies {
-              implementation("org.mozilla.geckoview:geckoview:128.0.20240722223746")
-          }
-          EOF
-
-      - name: Check source files
-        run: |
-          test -f app/src/main/java/ro/killa/browser/MainActivity.kt
-          test -f app/src/main/AndroidManifest.xml
-
-      - name: Build APK
-        run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: Killa-Browser-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Publică APK ca Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk killa-browser.apk
+          TAG="killa-v${{ github.run_number }}"
+          gh release create "$TAG" killa-browser.apk \
+            --title "Killa Browser $TAG" \
+            --notes "Descarcă killa-browser.apk direct pe telefon."
