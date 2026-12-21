@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,8 +61,8 @@ jobs:
                   applicationId = "ro.killa.browser"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 7
-                  versionName = "0.7.0"
+                  versionCode = 8
+                  versionName = "0.8.0"
               }
 
               buildTypes {
@@ -684,7 +687,7 @@ jobs:
                                   toast("Istoricul a fost șters")
                               }
                               4 -> closeAll()
-                              5 -> info("Killa Browser", "Versiunea 0.7.0\nMotor: WebView (Chromium)")
+                              5 -> info("Killa Browser", "Versiunea 0.8.0\nMotor: WebView (Chromium)")
                           }
                       }
                       .setNegativeButton("Anulează", null)
@@ -740,7 +743,12 @@ jobs:
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: killa-browser-apk
-          path: app/build/outputs/apk/debug/*.apk
+      - name: Publică APK ca Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk killa-browser.apk
+          TAG="killa-v${{ github.run_number }}"
+          gh release create "$TAG" killa-browser.apk \
+            --title "Killa Browser $TAG" \
+            --notes "Descarcă killa-browser.apk direct pe telefon."
