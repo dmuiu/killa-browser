@@ -1,25 +1,25 @@
 
-name: Build Killa Browser APK
+name: Killa Browser - Android Build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Killa Browser
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,24 +30,66 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Create Android project structure
+      - name: Prepare project
+        shell: bash
         run: |
+          set -e
+
           mkdir -p app/src/main/java/ro/killa/browser
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/drawable
           mkdir -p app/src/main/res/mipmap-anydpi-v26
 
-          cp MainActivity.kt app/src/main/java/ro/killa/browser/
-          cp AndroidManifest.xml app/src/main/
-          cp strings.xml app/src/main/res/values/
-
-          if [ -f activity_main.xml ]; then
-            mkdir -p app/src/main/res/layout
-            cp activity_main.xml app/src/main/res/layout/
+          if [ -f MainActivity.kt ]; then
+            cp MainActivity.kt app/src/main/java/ro/killa/browser/MainActivity.kt
           fi
 
-      - name: Configure Android module
+          if [ -f AndroidManifest.xml ]; then
+            cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          fi
+
+          if [ -f strings.xml ]; then
+            cp strings.xml app/src/main/res/values/strings.xml
+          fi
+
+          test -f app/src/main/java/ro/killa/browser/MainActivity.kt
+          test -f app/src/main/AndroidManifest.xml
+
+      - name: Configure project
+        shell: bash
         run: |
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "KillaBrowser"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          EOF
+
           cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
@@ -83,82 +125,47 @@ jobs:
           }
           EOF
 
-          cat > settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = "KillaBrowser"
-          include(":app")
-          EOF
-
-          cat > build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-          }
-          EOF
-
-      - name: Create launcher icon
-        run: |
-          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
-          <shape xmlns:android="http://schemas.android.com/apk/res/android"
-              android:shape="rectangle">
-              <solid android:color="#34A853"/>
-          </shape>
-          EOF
-
-          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:fillColor="#FFFFFF"
-                  android:pathData="M40,30 L50,30 L50,50 L66,30 L78,30 L60,54 L80,78 L68,78 L50,58 L50,78 L40,78 Z"/>
-          </vector>
-          EOF
-
-          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@drawable/ic_launcher_background"/>
-              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
-          </adaptive-icon>
-          EOF
-
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            --console=plain 2>&1 | tee build-log.txt
 
       - name: Prepare APK
+        if: success()
         run: |
           mkdir -p release
           cp app/build/outputs/apk/debug/app-debug.apk \
             release/Killa-Browser.apk
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Killa-Browser-APK
           path: release/Killa-Browser.apk
           retention-days: 30
 
-      - name: Create GitHub Release
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Killa-Browser-Build-Log
+          path: build-log.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish Release
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="killa-v${{ github.run_number }}"
+
           gh release create "$TAG" release/Killa-Browser.apk \
             --title "Killa Browser $TAG" \
             --notes "Killa Browser Android APK"
