@@ -4,16 +4,17 @@ package ro.killa.browser
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
-import android.graphics.Typeface
-import android.net.Uri
 
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -27,11 +28,16 @@ class MainActivity : Activity() {
     private lateinit var addressBar: EditText
     private lateinit var progressBar: ProgressBar
 
+    private val backgroundColor = Color.rgb(15, 17, 23)
+    private val surfaceColor = Color.rgb(29, 32, 42)
+    private val accentColor = Color.rgb(125, 145, 255)
+    private val textColor = Color.WHITE
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.rgb(18, 18, 22)
-        window.navigationBarColor = Color.rgb(18, 18, 22)
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
 
         runtime = GeckoRuntime.getDefault(this)
         session = GeckoSession()
@@ -40,79 +46,99 @@ class MainActivity : Activity() {
         createInterface()
 
         geckoView.setSession(session)
-        loadWebsite("https://www.google.com")
+        loadPage("https://www.google.com")
     }
 
     private fun createInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(18, 18, 22))
+            setBackgroundColor(backgroundColor)
         }
 
-        val toolbar = LinearLayout(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 12, 14, 8)
+            setBackgroundColor(backgroundColor)
+        }
+
+        val title = TextView(this).apply {
+            text = "KILLA BROWSER"
+            textSize = 21f
+            setTextColor(textColor)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 4, 4, 12)
+        }
+
+        header.addView(title)
+
+        val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(10, 12, 10, 8)
-            setBackgroundColor(Color.rgb(28, 28, 34))
-        }
-
-        val backButton = createButton("‹")
-        backButton.setOnClickListener {
-            if (session.isOpen) {
-                session.goBack()
-            }
-        }
-
-        val forwardButton = createButton("›")
-        forwardButton.setOnClickListener {
-            if (session.isOpen) {
-                session.goForward()
-            }
-        }
-
-        val refreshButton = createButton("↻")
-        refreshButton.setOnClickListener {
-            if (session.isOpen) {
-                session.reload()
-            }
         }
 
         addressBar = EditText(this).apply {
             hint = "Caută sau introdu o adresă"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
+            setHintTextColor(Color.LTGRAY)
+            setTextColor(textColor)
             textSize = 14f
             singleLine = true
-            setPadding(14, 0, 14, 0)
-            setBackgroundColor(Color.rgb(45, 45, 53))
             imeOptions = EditorInfo.IME_ACTION_GO
-            inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setPadding(14, 10, 14, 10)
+            setBackgroundColor(surfaceColor)
+            setSelectAllOnFocus(false)
         }
 
         addressBar.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO) {
-                loadWebsite(addressBar.text.toString())
+                loadPage(addressBar.text.toString())
                 true
             } else {
                 false
             }
         }
 
-        val goButton = createButton("GO")
-        goButton.setOnClickListener {
-            loadWebsite(addressBar.text.toString())
+        val goButton = createButton("GO") {
+            loadPage(addressBar.text.toString())
         }
 
-        toolbar.addView(backButton)
-        toolbar.addView(forwardButton)
-        toolbar.addView(refreshButton)
-
-        toolbar.addView(
+        addressRow.addView(
             addressBar,
-            LinearLayout.LayoutParams(0, 46, 1f)
+            LinearLayout.LayoutParams(0, 48, 1f)
         )
 
-        toolbar.addView(goButton)
+        addressRow.addView(
+            goButton,
+            LinearLayout.LayoutParams(58, 48).apply {
+                leftMargin = 8
+            }
+        )
+
+        header.addView(addressRow)
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 4)
+        }
+
+        controls.addView(createButton("←") {
+            if (session.canGoBack()) session.goBack()
+        })
+
+        controls.addView(createButton("→") {
+            if (session.canGoForward()) session.goForward()
+        })
+
+        controls.addView(createButton("↻") {
+            session.reload()
+        })
+
+        controls.addView(createButton("⌂") {
+            loadPage("https://www.google.com")
+        })
+
+        header.addView(controls)
 
         progressBar = ProgressBar(
             this,
@@ -121,19 +147,27 @@ class MainActivity : Activity() {
         ).apply {
             max = 100
             progress = 0
-            visibility = android.view.View.GONE
+            visibility = View.GONE
         }
 
-        geckoView = GeckoView(this)
-
-        root.addView(toolbar)
-        root.addView(
+        header.addView(
             progressBar,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 3
             )
         )
+
+        geckoView = GeckoView(this)
+
+        root.addView(
+            header,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
         root.addView(
             geckoView,
             LinearLayout.LayoutParams(
@@ -146,53 +180,52 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun createButton(label: String): Button {
+    private fun createButton(
+        label: String,
+        action: () -> Unit
+    ): Button {
         return Button(this).apply {
             text = label
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            setBackgroundColor(Color.TRANSPARENT)
-            minWidth = 42
-            minimumWidth = 42
-            minHeight = 46
-            minimumHeight = 46
+            textSize = 14f
+            setTextColor(textColor)
+            setBackgroundColor(surfaceColor)
             isAllCaps = false
+            setPadding(10, 4, 10, 4)
+            setOnClickListener { action() }
         }
     }
 
-    private fun loadWebsite(input: String) {
-        val text = input.trim()
+    private fun loadPage(input: String) {
+        val value = input.trim()
 
-        if (text.isEmpty()) {
-            Toast.makeText(
-                this,
-                "Introdu o adresă sau o căutare.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
+        if (value.isEmpty()) return
 
         val url = when {
-            text.contains(" ") ->
-                "https://www.google.com/search?q=${Uri.encode(text)}"
+            value.startsWith("https://") ||
+            value.startsWith("http://") -> value
 
-            text.startsWith("http://") ||
-                text.startsWith("https://") -> text
-
-            text.contains(".") ->
-                "https://$text"
+            value.contains(".") && !value.contains(" ") ->
+                "https://$value"
 
             else ->
-                "https://www.google.com/search?q=${Uri.encode(text)}"
+                "https://www.google.com/search?q=" +
+                java.net.URLEncoder.encode(value, "UTF-8")
         }
 
         addressBar.setText(url)
         session.loadUri(url)
     }
 
+    override fun onBackPressed() {
+        if (session.canGoBack()) {
+            session.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     override fun onDestroy() {
-        if (::session.isInitialized && session.isOpen) {
+        if (::session.isInitialized) {
             session.close()
         }
         super.onDestroy()
