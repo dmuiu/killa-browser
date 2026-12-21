@@ -1,10 +1,9 @@
 
-name: Killa Browser - Android Build
+name: Killa Browser APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,52 +11,29 @@ permissions:
 
 jobs:
   build:
-    name: Build Killa Browser
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Prepare project
+      - name: Create project
         shell: bash
         run: |
-          set -e
-
           mkdir -p app/src/main/java/ro/killa/browser
           mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/drawable
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
 
-          if [ -f MainActivity.kt ]; then
-            cp MainActivity.kt app/src/main/java/ro/killa/browser/MainActivity.kt
-          fi
-
-          if [ -f AndroidManifest.xml ]; then
-            cp AndroidManifest.xml app/src/main/AndroidManifest.xml
-          fi
-
-          if [ -f strings.xml ]; then
-            cp strings.xml app/src/main/res/values/strings.xml
-          fi
-
-          test -f app/src/main/java/ro/killa/browser/MainActivity.kt
-          test -f app/src/main/AndroidManifest.xml
-
-      - name: Configure project
-        shell: bash
-        run: |
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
               repositories {
@@ -66,14 +42,13 @@ jobs:
                   gradlePluginPortal()
               }
           }
-
           dependencyResolutionManagement {
               repositories {
                   google()
                   mavenCentral()
+                  maven { url = uri("https://maven.mozilla.org/maven2/") }
               }
           }
-
           rootProject.name = "KillaBrowser"
           include(":app")
           EOF
@@ -87,7 +62,7 @@ jobs:
 
           cat > gradle.properties <<'EOF'
           android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
           EOF
 
           cat > app/build.gradle.kts <<'EOF'
@@ -104,14 +79,8 @@ jobs:
                   applicationId = "ro.killa.browser"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 10
-                  versionName = "1.0.0"
-              }
-
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                  }
+                  versionCode = 11
+                  versionName = "1.1"
               }
 
               compileOptions {
@@ -123,49 +92,148 @@ jobs:
                   jvmTarget = "17"
               }
           }
+
+          dependencies {
+              implementation("org.mozilla.geckoview:geckoview:128.0.20240711154436")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="Killa Browser"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/ro/killa/browser/MainActivity.kt <<'EOF'
+          package ro.killa.browser
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.graphics.Color
+          import android.view.ViewGroup
+          import android.widget.LinearLayout
+          import android.widget.EditText
+          import android.widget.Button
+          import android.view.inputmethod.EditorInfo
+          import org.mozilla.geckoview.GeckoView
+          import org.mozilla.geckoview.GeckoSession
+          import org.mozilla.geckoview.GeckoRuntime
+
+          class MainActivity : Activity() {
+
+              private lateinit var geckoView: GeckoView
+              private lateinit var session: GeckoSession
+              private lateinit var address: EditText
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.WHITE)
+                  }
+
+                  val bar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(8, 8, 8, 8)
+                  }
+
+                  address = EditText(this).apply {
+                      hint = "Search or enter website"
+                      singleLine = true
+                      imeOptions = EditorInfo.IME_ACTION_GO
+                  }
+
+                  val go = Button(this).apply {
+                      text = "GO"
+                      setOnClickListener { loadPage() }
+                  }
+
+                  bar.addView(address, LinearLayout.LayoutParams(
+                      0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                  ))
+                  bar.addView(go)
+
+                  geckoView = GeckoView(this)
+
+                  root.addView(bar)
+                  root.addView(geckoView, LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                  ))
+
+                  setContentView(root)
+
+                  val runtime = GeckoRuntime.getDefault(this)
+                  session = GeckoSession()
+                  session.open(runtime)
+                  geckoView.setSession(session)
+
+                  address.setText("https://www.google.com")
+                  loadPage()
+              }
+
+              private fun loadPage() {
+                  var url = address.text.toString().trim()
+                  if (url.isEmpty()) return
+
+                  if (!url.contains(".") || url.contains(" ")) {
+                      url = "https://www.google.com/search?q=" +
+                          android.net.Uri.encode(url)
+                  } else if (!url.startsWith("http://") &&
+                      !url.startsWith("https://")) {
+                      url = "https://$url"
+                  }
+
+                  address.setText(url)
+                  session.loadUri(url)
+              }
+
+              override fun onBackPressed() {
+                  if (::session.isInitialized && session.isOpen) {
+                      session.goBack()
+                  } else {
+                      super.onBackPressed()
+                  }
+              }
+
+              override fun onDestroy() {
+                  if (::session.isInitialized) {
+                      session.close()
+                  }
+                  super.onDestroy()
+              }
+          }
           EOF
 
       - name: Build APK
-        id: build
-        shell: bash
-        run: |
-          set -o pipefail
-          gradle :app:assembleDebug \
-            --no-daemon \
-            --stacktrace \
-            --console=plain 2>&1 | tee build-log.txt
-
-      - name: Prepare APK
-        if: success()
-        run: |
-          mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            release/Killa-Browser.apk
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Killa-Browser-APK
-          path: release/Killa-Browser.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Killa-Browser-Build-Log
-          path: build-log.txt
-          if-no-files-found: ignore
-          retention-days: 7
-
       - name: Publish Release
-        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="killa-v${{ github.run_number }}"
-
-          gh release create "$TAG" release/Killa-Browser.apk \
+          gh release create "$TAG" \
+            app/build/outputs/apk/debug/app-debug.apk \
             --title "Killa Browser $TAG" \
             --notes "Killa Browser Android APK"
